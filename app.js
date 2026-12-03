@@ -55,6 +55,7 @@
     const quizScoreLive = $('quiz-score-live');
     const quizProgressFill = $('quiz-progress-fill');
     const quizWord = $('quiz-word');
+    const btnQuizSpeak = $('btn-quiz-speak');
     const quizInstruction = $('quiz-instruction');
     const quizOptions = $('quiz-options');
     const quizInputArea = $('quiz-input-area');
@@ -197,12 +198,21 @@
             div.className = 'word-item';
             div.innerHTML = `
                 <div class="word-text">
-                    <span class="word-en">${esc(w.en)}</span>
-                    <span class="word-tr">${esc(w.tr)}</span>
+                    <div class="word-main-line">
+                        <div class="word-en-wrap">
+                            <span class="word-en">${esc(w.en)}</span>
+                            <button class="btn-speak" title="Seslendir">🔊</button>
+                        </div>
+                        <span class="word-tr">${esc(w.tr)}</span>
+                    </div>
                 </div>
                 <div class="word-actions">
                     <button class="btn-add-to-list" title="Kelimelerime Ekle">+</button>
                 </div>`;
+            div.querySelector('.btn-speak').addEventListener('click', (e) => {
+                e.stopPropagation();
+                speakWord(w.en);
+            });
             const addBtn = div.querySelector('.btn-add-to-list');
             addBtn.addEventListener('click', (e) => {
                 e.stopPropagation();
@@ -382,19 +392,25 @@
             const div = document.createElement('div');
             div.className = 'word-item has-note-panel';
 
-            const noteBadge = w.note ? '<span class="word-note-badge" title="Açıklama mevcut">📝</span>' : '';
+            const noteBadge = w.note ? '<span class="word-note-badge" title="Açıklama mevcut">✎</span>' : '';
             const groupTag = (activeGroup === 'all' && w.group)
                 ? `<span class="word-group-tag">${esc(w.group)}</span>`
+                : '';
+            const metaRow = (groupTag || noteBadge)
+                ? `<div class="word-meta">${groupTag}${noteBadge}</div>`
                 : '';
 
             div.innerHTML = `
                 <div class="word-row" title="Açıklama eklemek için dokunun">
                     <div class="word-text">
-                        <div style="flex:1;min-width:0;display:flex;flex-direction:column;">
-                            <span class="word-en">${esc(w.en)}${noteBadge}</span>
-                            ${groupTag}
+                        <div class="word-main-line">
+                            <div class="word-en-wrap">
+                                <span class="word-en">${esc(w.en)}</span>
+                                <button class="btn-speak" title="Seslendir">🔊</button>
+                            </div>
+                            <span class="word-tr">${esc(w.tr)}</span>
                         </div>
-                        <span class="word-tr">${esc(w.tr)}</span>
+                        ${metaRow}
                     </div>
                     <div class="word-actions">
                         <button class="btn-edit-word" title="Düzenle">✏️</button>
@@ -405,6 +421,11 @@
                     <textarea class="word-note-input" rows="2" placeholder="Açıklama veya örnek cümle yazın...">${esc(w.note || '')}</textarea>
                     <button class="btn-primary btn-note-save">Kaydet</button>
                 </div>`;
+
+            div.querySelector('.btn-speak').addEventListener('click', (e) => {
+                e.stopPropagation();
+                speakWord(w.en);
+            });
 
             const wordRow = div.querySelector('.word-row');
             const noteBox = div.querySelector('.word-note-box');
@@ -544,16 +565,21 @@
                     return;
                 }
                 let added = 0;
+                const targetGroup = activeGroup !== 'all' ? activeGroup : '';
                 imported.forEach(w => {
-                    const exists = myWords.some(m => m.en.toLowerCase() === w.en.toLowerCase());
-                    if (!exists) {
+                    const existing = myWords.find(m => m.en.toLowerCase() === w.en.toLowerCase());
+                    if (!existing) {
                         const entry = { en: w.en, tr: w.tr };
-                        if (w.group) {
-                            entry.group = w.group;
-                            if (!groups.includes(w.group)) groups.push(w.group);
+                        const grp = targetGroup || w.group;
+                        if (grp) {
+                            entry.group = grp;
+                            if (!groups.includes(grp)) groups.push(grp);
                         }
                         if (w.note) entry.note = w.note;
                         myWords.push(entry);
+                        added++;
+                    } else if (targetGroup && existing.group !== targetGroup) {
+                        existing.group = targetGroup;
                         added++;
                     }
                 });
@@ -759,10 +785,29 @@
     }
 
     // Written answer
+    btnQuizSpeak.addEventListener('click', () => {
+        if (quizState && quizState.questions[quizState.current]) {
+            speakWord(quizState.questions[quizState.current].en);
+        }
+    });
     btnCheck.addEventListener('click', checkWrittenAnswer);
     quizAnswer.addEventListener('keydown', e => {
         if (e.key === 'Enter') checkWrittenAnswer();
     });
+
+    function normalizeAnswer(str) {
+        return str
+            .trim()
+            .replace(/İ/g, 'i')
+            .replace(/I/g, 'i')
+            .toLowerCase()
+            .replace(/ı/g, 'i')
+            .replace(/ş/g, 's')
+            .replace(/ğ/g, 'g')
+            .replace(/ü/g, 'u')
+            .replace(/ö/g, 'o')
+            .replace(/ç/g, 'c');
+    }
 
     function checkWrittenAnswer() {
         if (quizState.answered) return;
@@ -777,13 +822,13 @@
 
         const question = quizState.questions[quizState.current];
 
-        // Check answer: case-insensitive, support comma-separated meanings
+        // Check answer: case-insensitive + Turkish/English char tolerance + comma-separated meanings
         const correctAnswers = question.tr
             .split(',')
-            .map(a => a.trim().toLowerCase())
+            .map(a => normalizeAnswer(a))
             .filter(a => a.length > 0);
 
-        const userAnswer = answer.toLowerCase().trim();
+        const userAnswer = normalizeAnswer(answer);
         const isCorrect = correctAnswers.some(ca => ca === userAnswer);
 
         if (isCorrect) {
@@ -854,6 +899,18 @@
     });
 
     // ─── Utility ───
+    function speakWord(text) {
+        if (!('speechSynthesis' in window)) {
+            showToast('Tarayıcınız seslendirmeyi desteklemiyor', 'error');
+            return;
+        }
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = 'en-US';
+        utter.rate = 0.95;
+        window.speechSynthesis.speak(utter);
+    }
+
     function esc(str) {
         const div = document.createElement('div');
         div.textContent = str;
